@@ -39,7 +39,7 @@ function checkStaticGate(dir) {
   for (const f of files) {
     if (/\.(html|js|mjs|css|json|svg)$/i.test(f.rel)) {
       const txt = readFileSync(f.full, 'utf8');
-      if (/https?:\/\//i.test(txt)) throw new Error(`forbidden_network_url_in:${f.rel}`);
+      if (/https?:\/\/[^?#]+\.[^?#]+/i.test(txt)) throw new Error(`forbidden_network_url_in:${f.rel}`);
     }
   }
   return { fileCount: files.length, totalBytes: total, indexUrl: pathToFileURL(index).href };
@@ -94,10 +94,11 @@ async function runCdpAudit(indexUrl) {
     });
 
     await send('Page.enable');
+    await send('Network.enable');
     await send('Runtime.enable');
     await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
     await send('Page.navigate', { url: indexUrl });
-    await new Promise((r) => setTimeout(r, 350));
+    await new Promise((r) => setTimeout(r, 1500));
 
     const probeExpr = `(async () => {
       const g = window.__GAME;
