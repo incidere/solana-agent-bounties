@@ -95,7 +95,7 @@ async function runCdpAudit(indexUrl) {
 
     await send('Page.enable');
     await send('Runtime.enable');
-    await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+    await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1 });actor: 1, mobile: true });
     await send('Page.navigate', { url: indexUrl });
     await new Promise((r) => setTimeout(r, 350));
 
