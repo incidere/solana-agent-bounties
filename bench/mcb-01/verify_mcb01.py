@@ -28,15 +28,28 @@ def probe_media(path: Path) -> dict:
 
 def frame_motion_delta(path: Path) -> float:
     """Sample early/mid/late raw grayscale thumbnails via ffmpeg and measure L1 pixel delta."""
+    try:
+        meta = probe_media(path)
+        dur = meta.get("duration", 3.0)
+    except Exception:
+        dur = 3.0
+    
+    t1 = max(0.1, dur * 0.15)
+    t2 = max(0.2, dur * 0.50)
+    t3 = max(0.3, dur * 0.85)
+
     frames = []
-    for ss in ("0.3", "1.5", "2.7"):
-        cmd = [
-            "ffmpeg", "-v", "error", "-ss", ss, "-i", str(path),
-            "-frames:v", "1", "-vf", "scale=64:36,format=gray", "-f", "rawvideo", "pipe:1",
-        ]
-        buf = subprocess.check_output(cmd, timeout=15)
-        if len(buf) == 64 * 36:
-            frames.append(buf)
+    for ss in (f"{t1:.2f}", f"{t2:.2f}", f"{t3:.2f}"):
+        try:
+            cmd = [
+                "ffmpeg", "-v", "error", "-ss", ss, "-i", str(path),
+                "-frames:v", "1", "-vf", "scale=64:36,format=gray", "-f", "rawvideo", "pipe:1",
+            ]
+            buf = subprocess.check_output(cmd, timeout=15)
+            if len(buf) == 64 * 36:
+                frames.append(buf)
+        except Exception:
+            pass
     if len(frames) < 2:
         return 0.0
     diffs = []
