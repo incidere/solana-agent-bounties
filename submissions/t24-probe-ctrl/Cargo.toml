@@ -1,0 +1,11 @@
+[package]
+name = "probe_ctrl"
+version = "0.1.0"
+edition = "2021"
+description = "Non-blocking goodput probe & hysteresis capture tier controller (t=24)"
+
+[dependencies]
+tokio = { version = "1", features = ["rt", "sync", "time", "macros"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt", "sync", "time", "macros", "test-util"] }
