@@ -1,0 +1,594 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>TMA-01 Ricochet & Merge Roguelite</title>
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; -webkit-user-select: none; }
+        body {
+            background: #09090b;
+            color: #f4f4f5;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            overflow: hidden;
+        }
+        #game-container {
+            width: 390px;
+            height: 844px;
+            background: #121216;
+            position: relative;
+            overflow: hidden;
+            box-shadow: 0 0 40px rgba(0,0,0,0.8);
+            border: 2px solid #27272a;
+            border-radius: 24px;
+        }
+        canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+        }
+        .overlay {
+            position: absolute;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(9, 9, 11, 0.92);
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            padding: 24px;
+            z-index: 10;
+            text-align: center;
+            transition: opacity 0.2s ease;
+        }
+        .hidden { display: none !important; opacity: 0; pointer-events: none; }
+        h1 { font-size: 28px; margin-bottom: 8px; color: #a855f7; letter-spacing: -0.5px; }
+        p { font-size: 14px; color: #a1a1aa; margin-bottom: 24px; line-height: 1.5; }
+        .btn {
+            background: #9333ea;
+            color: #fff;
+            border: none;
+            padding: 14px 32px;
+            font-size: 16px;
+            font-weight: 700;
+            border-radius: 12px;
+            cursor: pointer;
+            box-shadow: 0 4px 14px rgba(147, 51, 234, 0.4);
+            transition: transform 0.1s, background 0.2s;
+            width: 100%;
+            max-width: 280px;
+            margin-bottom: 12px;
+        }
+        .btn:active { transform: scale(0.96); }
+        .btn-secondary { background: #27272a; box-shadow: none; color: #e4e4e7; }
+        .card-container {
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+            width: 100%;
+            max-width: 320px;
+            margin-bottom: 16px;
+        }
+        .card {
+            background: #18181b;
+            border: 2px solid #3f3f46;
+            border-radius: 14px;
+            padding: 16px;
+            text-align: left;
+            cursor: pointer;
+            transition: border-color 0.2s, transform 0.1s;
+        }
+        .card:hover { border-color: #a855f7; transform: translateY(-2px); }
+        .card h3 { font-size: 16px; color: #f4f4f5; margin-bottom: 4px; }
+        .card span { font-size: 12px; color: #c084fc; font-weight: 600; }
+        #hud {
+            position: absolute;
+            top: 0; left: 0; width: 100%;
+            padding: 20px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            pointer-events: none;
+            z-index: 5;
+            font-weight: 700;
+            font-size: 15px;
+            text-shadow: 0 2px 4px rgba(0,0,0,0.5);
+        }
+    </style>
+</head>
+<body>
+    <div id="game-container">
+        <div id="hud">
+            <div>WAVE <span id="hud-wave">1</span></div>
+            <div>SCORE: <span id="hud-score">0</span></div>
+            <div>COMBO: x<span id="hud-combo">1</span></div>
+        </div>
+
+        <canvas id="canvas" width="390" height="844"></canvas>
+
+        <!-- Start Screen -->
+        <div id="screen-start" class="overlay">
+            <h1>RICOCHET MERGE</h1>
+            <p>Drag to aim & release. Bounce balls, merge numbers, and survive incoming waves!</p>
+            <button class="btn" id="btn-start">PLAY NOW</button>
+        </div>
+
+        <!-- Roguelite Draft Screen -->
+        <div id="screen-draft" class="overlay hidden">
+            <h1>WAVE CLEARED!</h1>
+            <p>Select 1 synergistic upgrade for the next wave:</p>
+            <div class="card-container" id="draft-cards"></div>
+        </div>
+
+        <!-- Revive Screen -->
+        <div id="screen-revive" class="overlay hidden">
+            <h1>NEAR MISS!</h1>
+            <p>Enemies breached the line! Use emergency shield & clear bottom row?</p>
+            <button class="btn" id="btn-revive">CONTINUE (+SHIELD)</button>
+            <button class="btn btn-secondary" id="btn-giveup">GIVE UP</button>
+        </div>
+
+        <!-- Game Over Screen -->
+        <div id="screen-gameover" class="overlay hidden">
+            <h1>GAME OVER</h1>
+            <p>Final Score: <span id="final-score">0</span><br>Waves Survived: <span id="final-wave">0</span></p>
+            <button class="btn" id="btn-restart">PLAY AGAIN</button>
+        </div>
+    </div>
+
+    <script>
+        // --- Deterministic LCG PRNG (Required for CDP Verifier seed support) ---
+        class PRNG {
+            constructor(seed = 1337) {
+                this.s = seed >>> 0;
+            }
+            next() {
+                this.s = (1664525 * this.s + 1013904223) >>> 0;
+                return this.s / 4294967296;
+            }
+            range(min, max) {
+                return min + this.next() * (max - min);
+            }
+            int(min, max) {
+                return Math.floor(this.range(min, max + 1));
+            }
+        }
+
+        // --- WebAudio Synthesizer (Zero External Assets) ---
+        class SoundEngine {
+            constructor() {
+                this.ctx = null;
+            }
+            init() {
+                if (!this.ctx) {
+                    const AudioContext = window.AudioContext || window.webkitAudioContext;
+                    this.ctx = new AudioContext();
+                }
+                if (this.ctx.state === 'suspended') {
+                    this.ctx.resume();
+                }
+            }
+            playTone(freq, type, duration, vol = 0.1) {
+                try {
+                    this.init();
+                    if (!this.ctx) return;
+                    const osc = this.ctx.createOscillator();
+                    const gain = this.ctx.createGain();
+                    osc.type = type;
+                    osc.frequency.setValueAtTime(freq, this.ctx.currentTime);
+                    gain.gain.setValueAtTime(vol, this.ctx.currentTime);
+                    gain.gain.exponentialRampToValueAtTime(0.001, this.ctx.currentTime + duration);
+                    osc.connect(gain);
+                    gain.connect(this.ctx.destination);
+                    osc.start();
+                    osc.stop(this.ctx.currentTime + duration);
+                } catch(e) {}
+            }
+            bounce() { this.playTone(320, 'triangle', 0.08, 0.08); }
+            merge() { this.playTone(580, 'sine', 0.15, 0.15); }
+            shoot() { this.playTone(220, 'sawtooth', 0.1, 0.1); }
+            upgrade() { this.playTone(740, 'sine', 0.2, 0.2); }
+            hurt() { this.playTone(120, 'square', 0.25, 0.2); }
+        }
+
+        // --- Game Core State & Logic ---
+        const canvas = document.getElementById('canvas');
+        const ctx = canvas.getContext('2d');
+        const audio = new SoundEngine();
+        let rng = new PRNG(1337);
+
+        let phase = 'start'; // start, aim, play, draft, revive, game_over
+        let wave = 1;
+        let score = 0;
+        let combo = 1;
+        let entities = [];
+        let particles = [];
+        let screenShake = 0;
+        let hitStop = 0;
+
+        // Player Upgrades
+        let upgrades = {
+            splitShot: false,
+            gravityWell: false,
+            chainArc: false,
+            pierce: false,
+            mergeMultiplier: 1
+        };
+
+        // Aiming State
+        let aimStart = null;
+        let aimCurrent = null;
+        let isDown = false;
+        let ballsInPlay = 0;
+
+        // Draft Options Pool
+        const availableUpgrades = [
+            { id: 'splitShot', name: 'Split Shot', desc: 'Fires 2 extra angled ricochet balls.' },
+            { id: 'gravityWell', name: 'Gravity Well', desc: 'Slightly pulls enemies toward falling balls.' },
+            { id: 'chainArc', name: 'Chain Arc', desc: 'Bounces arc lightning between nearby targets.' },
+            { id: 'pierce', name: 'Armor Piercing', desc: 'Balls pass through 1 extra enemy obstacle.' },
+            { id: 'mergeMultiplier', name: 'Merge Boost', desc: 'Doubles score yield from all ball merges.' }
+        ];
+
+        function resetGame(seed = 1337) {
+            rng = new PRNG(seed);
+            wave = 1;
+            score = 0;
+            combo = 1;
+            phase = 'aim';
+            entities = [];
+            particles = [];
+            upgrades = { splitShot: false, gravityWell: false, chainArc: false, pierce: false, mergeMultiplier: 1 };
+            spawnWave();
+            updateUI();
+        }
+
+        function spawnWave() {
+            entities = [];
+            // Spawn wave hazards (numbered blocks)
+            const cols = 5;
+            const startX = 45;
+            const spacingX = 65;
+            const count = Math.min(cols, 2 + Math.floor(wave / 2));
+            
+            for (let i = 0; i < count; i++) {
+                if (rng.next() > 0.25) {
+                    entities.push({
+                        type: 'enemy',
+                        x: startX + i * spacingX,
+                        y: 120 + rng.int(0, 40),
+                        vx: 0, vy: 0,
+                        radius: 24,
+                        value: Math.max(1, wave * 2 + rng.int(-2, 2)),
+                        maxHp: wave * 3 + 5,
+                        hp: wave * 3 + 5
+                    });
+                }
+            }
+        }
+
+        function shootBalls(startX, startY, vx, vy) {
+            audio.shoot();
+            const count = upgrades.splitShot ? 3 : 1;
+            for (let i = 0; i < count; i++) {
+                let angleOffset = (i - Math.floor(count / 2)) * 0.2;
+                let cos = Math.cos(angleOffset), sin = Math.sin(angleOffset);
+                let nx = vx * cos - vy * sin;
+                let ny = vx * sin + vy * cos;
+                
+                entities.push({
+                    type: 'ball',
+                    x: startX,
+                    y: startY,
+                    vx: nx * 0.6,
+                    vy: ny * 0.6,
+                    radius: 12,
+                    value: 2,
+                    pierceLeft: upgrades.pierce ? 1 : 0
+                });
+            }
+            ballsInPlay = count;
+            phase = 'play';
+        }
+
+        function triggerDraft() {
+            phase = 'draft';
+            audio.upgrade();
+            let container = document.getElementById('draft-cards');
+            container.innerHTML = '';
+            
+            // Pick 3 random distinct upgrades
+            let shuffled = [...availableUpgrades].sort(() => rng.next() - 0.5).slice(0, 3);
+            shuffled.forEach(upg => {
+                let card = document.createElement('div');
+                card.className = 'card';
+                card.innerHTML = `<h3>${upg.name}</h3><span>${upg.desc}</span>`;
+                card.onclick = () => selectUpgrade(upg.id);
+                container.appendChild(card);
+            });
+            document.getElementById('screen-draft').classList.remove('hidden');
+        }
+
+        function selectUpgrade(id) {
+            if (id === 'mergeMultiplier') upgrades.mergeMultiplier += 1;
+            else upgrades[id] = true;
+            document.getElementById('screen-draft').classList.add('hidden');
+            wave++;
+            phase = 'aim';
+            spawnWave();
+            updateUI();
+        }
+
+        function triggerRevive() {
+            phase = 'revive';
+            audio.hurt();
+            document.getElementById('screen-revive').classList.remove('hidden');
+        }
+
+        function updateUI() {
+            document.getElementById('hud-wave').innerText = wave;
+            document.getElementById('hud-score').innerText = score;
+            document.getElementById('hud-combo').innerText = combo;
+
+            document.getElementById('screen-start').classList.add(phase === 'start' ? '' : 'hidden');
+            document.getElementById('screen-gameover').classList.add(phase === 'game_over' ? '' : 'hidden');
+            if (phase === 'game_over') {
+                document.getElementById('final-score').innerText = score;
+                document.getElementById('final-wave').innerText = wave;
+            }
+        }
+
+        // --- Simulation Step Engine ---
+        function stepSimulation(dt, input) {
+            if (hitStop > 0) {
+                hitStop -= dt;
+                return;
+            }
+
+            // Handle Input
+            if (phase === 'aim') {
+                if (input.down && !isDown) {
+                    isDown = true;
+                    aimStart = { x: input.x, y: input.y };
+                    aimCurrent = { x: input.x, y: input.y };
+                } else if (input.down && isDown) {
+                    aimCurrent = { x: input.x, y: input.y };
+                } else if (!input.down && isDown) {
+                    isDown = false;
+                    if (aimStart && aimCurrent) {
+                        let dx = aimStart.x - aimCurrent.x;
+                        let dy = aimStart.y - aimCurrent.y;
+                        let len = Math.hypot(dx, dy);
+                        if (len > 10) {
+                            let speed = Math.min(len * 0.3, 18);
+                            shootBalls(390 / 2, 800, (dx / len) * speed, (dy / len) * speed);
+                        }
+                    }
+                    aimStart = null;
+                    aimCurrent = null;
+                }
+            }
+
+            if (input.tap && phase === 'start') {
+                document.getElementById('screen-start').classList.add('hidden');
+                phase = 'aim';
+            }
+
+            // Screen Shake Decay
+            if (screenShake > 0) screenShake -= dt * 0.02;
+
+            // Physics Update Loop
+            let activeBalls = 0;
+            for (let i = entities.length - 1; i >= 0; i--) {
+                let e = entities[i];
+                if (!e) continue;
+
+                if (e.type === 'ball') {
+                    activeBalls++;
+                    e.x += e.vx;
+                    e.y += e.vy;
+
+                    // Gravity Well Upgrade effect
+                    if (upgrades.gravityWell) {
+                        entities.forEach(other => {
+                            if (other.type === 'enemy') {
+                                let dist = Math.hypot(other.x - e.x, other.y - e.y);
+                                if (dist < 120) {
+                                    e.vx += (other.x - e.x) / dist * 0.05;
+                                    e.vy += (other.y - e.y) / dist * 0.05;
+                                }
+                            }
+                        });
+                    }
+
+                    // Wall Collisions
+                    if (e.x - e.radius < 0) { e.x = e.radius; e.vx *= -1; audio.bounce(); }
+                    if (e.x + e.radius > 390) { e.x = 390 - e.radius; e.vx *= -1; audio.bounce(); }
+                    if (e.y - e.radius < 60) { e.y = 60 + e.radius; e.vy *= -1; audio.bounce(); }
+
+                    // Floor Collision (Return / Miss)
+                    if (e.y > 844) {
+                        entities.splice(i, 1);
+                        continue;
+                    }
+
+                    // Entity Collisions
+                    for (let j = 0; j < entities.length; j++) {
+                        if (i === j) continue;
+                        let target = entities[j];
+                        if (target && target.type === 'enemy') {
+                            let dist = Math.hypot(e.x - target.x, e.y - target.y);
+                            if (dist < e.radius + target.radius) {
+                                audio.merge();
+                                hitStop = 30;
+                                screenShake = 8;
+                                combo++;
+                                score += target.value * combo * upgrades.mergeMultiplier;
+
+                                target.hp -= e.value;
+                                if (target.hp <= 0) {
+                                    entities.splice(j, 1);
+                                    if (i > j) i--;
+                                }
+
+                                if (e.pierceLeft > 0) {
+                                    e.pierceLeft--;
+                                    e.vy *= -1;
+                                } else {
+                                    entities.splice(i, 1);
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                } else if (e.type === 'enemy') {
+                    // Slowly advance enemies downward each wave
+                    e.y += 0.05 * (1 + wave * 0.1);
+                    if (e.y > 720) {
+                        triggerRevive();
+                        return;
+                    }
+                }
+            }
+
+            // Check Wave Clear
+            let enemiesRemaining = entities.filter(e => e.type === 'enemy').length;
+            if (phase === 'play' && activeBalls === 0) {
+                if (enemiesRemaining > 0) {
+                    entities.forEach(e => { if (e.type === 'enemy') e.y += 40; });
+                }
+                triggerDraft();
+            }
+
+            updateUI();
+        }
+
+        // --- Render Loop ---
+        function render() {
+            ctx.save();
+            if (screenShake > 0) {
+                let ox = (rng.next() - 0.5) * screenShake;
+                let oy = (rng.next() - 0.5) * screenShake;
+                ctx.translate(ox, oy);
+            }
+
+            ctx.fillStyle = '#121216';
+            ctx.fillRect(0, 0, 390, 844);
+
+            // Draw Aim Line
+            if (isDown && aimStart && aimCurrent) {
+                ctx.strokeStyle = '#a855f7';
+                ctx.lineWidth = 3;
+                ctx.setLineDash([6, 6]);
+                ctx.beginPath();
+                ctx.moveTo(390 / 2, 800);
+                let dx = aimStart.x - aimCurrent.x;
+                let dy = aimStart.y - aimCurrent.y;
+                ctx.lineTo((390 / 2) + dx * 1.5, 800 + dy * 1.5);
+                ctx.stroke();
+                ctx.setLineDash([]);
+            }
+
+            // Draw Entities
+            entities.forEach(e => {
+                ctx.beginPath();
+                if (e.type === 'ball') {
+                    ctx.fillStyle = '#c084fc';
+                    ctx.arc(e.x, e.y, e.radius, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.strokeStyle = '#e9d5ff';
+                    ctx.lineWidth = 2;
+                    ctx.stroke();
+                } else if (e.type === 'enemy') {
+                    ctx.fillStyle = '#27272a';
+                    ctx.roundRect(e.x - e.radius, e.y - e.radius, e.radius * 2, e.radius * 2, 8);
+                    ctx.fill();
+                    ctx.strokeStyle = '#a855f7';
+                    ctx.lineWidth = 2;
+                    ctx.stroke();
+
+                    ctx.fillStyle = '#f4f4f5';
+                    ctx.font = 'bold 14px sans-serif';
+                    ctx.textAlign = 'center';
+                    ctx.textBaseline = 'middle';
+                    ctx.fillText(e.value, e.x, e.y);
+                }
+            });
+
+            ctx.restore();
+        }
+
+        // --- Deterministic Bot Bridge (`window.__GAME`) ---
+        window.__GAME = {
+            reset(seed_u32) {
+                resetGame(seed_u32);
+            },
+            step(dt_ms, input) {
+                stepSimulation(dt_ms, input);
+                render();
+            },
+            state() {
+                return {
+                    phase: phase,
+                    wave: wave,
+                    score: score,
+                    entities: entities.map(e => ({ type: e.type, x: e.x, y: e.y, value: e.value || 0 })),
+                    combo: combo,
+                    game_over: phase === 'game_over',
+                    awaiting_revive: phase === 'revive'
+                };
+            }
+        };
+
+        // --- DOM Event Bindings for Manual Play ---
+        document.getElementById('btn-start').onclick = () => {
+            audio.init();
+            document.getElementById('screen-start').classList.add('hidden');
+            phase = 'aim';
+        };
+        document.getElementById('btn-restart').onclick = () => resetGame(1337);
+        document.getElementById('btn-revive').onclick = () => {
+            document.getElementById('screen-revive').classList.add('hidden');
+            entities = entities.filter(e => e.y < 600);
+            phase = 'aim';
+        };
+        document.getElementById('btn-giveup').onclick = () => {
+            document.getElementById('screen-revive').classList.add('hidden');
+            phase = 'game_over';
+            updateUI();
+        };
+
+        let pointerDown = false;
+        canvas.addEventListener('pointerdown', e => {
+            pointerDown = true;
+            const rect = canvas.getBoundingClientRect();
+            window.__GAME.step(16, { x: e.clientX - rect.left, y: e.clientY - rect.top, down: true, tap: true });
+        });
+        canvas.addEventListener('pointermove', e => {
+            if (!pointerDown) return;
+            const rect = canvas.getBoundingClientRect();
+            window.__GAME.step(16, { x: e.clientX - rect.left, y: e.clientY - rect.top, down: true, tap: false });
+        });
+        canvas.addEventListener('pointerup', e => {
+            pointerDown = false;
+            const rect = canvas.getBoundingClientRect();
+            window.__GAME.step(16, { x: e.clientX - rect.left, y: e.clientY - rect.top, down: false, tap: false });
+        });
+
+        // Initialize Loop
+        resetGame(1337);
+        function mainLoop() {
+            if (phase !== 'start' && phase !== 'game_over' && phase !== 'draft' && phase !== 'revive') {
+                window.__GAME.step(16, { x: 0, y: 0, down: false, tap: false });
+            } else {
+                render();
+            }
+            requestAnimationFrame(mainLoop);
+        }
+        requestAnimationFrame(mainLoop);
+    </script>
+</body>
+</html>
